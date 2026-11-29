@@ -32,9 +32,9 @@ spec = importlib.util.spec_from_file_location("lf", WT / "src/lambda_function.py
 lf = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(lf)
 results = []
-# Harness main c839d7c's SHA256SUMS. Written out on purpose: a re-vendor must change this line too.
+# Harness main a47f9b2's SHA256SUMS. Written out on purpose: a re-vendor must change this line too.
 UPSTREAM = {"qa_tool_guard_spec.json": "c67f8586859077f2501a3d959602c9f6462c8355bf217c9370277abf4c517a3c",
-            "qa_tool_guard_stream_cases.json": "3211dbb068fb8bb4a7c2617c425fcc4298f27c8219e397acac3ef0c28ffbed7c"}
+            "qa_tool_guard_stream_cases.json": "825ac4f0263a2d74707474ff6f470687c68db1cb8ee751e118793141930196da"}
 MARKER = "S3cr3t-Marker-Pw-guard"
 
 
@@ -64,7 +64,7 @@ def every_fixture_stream_gives_its_expected_verdict():
         if got != case["expect"]:
             bad.append(f"{case['id']}: {got} != {case['expect']}")
     assert not bad, bad
-    assert len(STREAMS["cases"]) == 14, len(STREAMS["cases"])
+    assert len(STREAMS["cases"]) == 16, len(STREAMS["cases"])
 
 
 @test
