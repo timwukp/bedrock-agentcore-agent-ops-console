@@ -406,14 +406,33 @@ def update_skill(hid, skill):
     return {"ok": True, "skills": [skill]}
 
 
+def _timeout_seconds(v):
+    """A whole number of seconds within run_qa_spec.json "limits", else None. The upper bound is the CI lease
+    hold: a longer harness timeout would let the CI loop release the lease while a run may still be going."""
+    lim = RUN_QA_SPEC["limits"]
+    cap = RUN_QA_SPEC["lease"]["harnessTimeoutSeconds"]  # the same number token-monitoring invoke_hold_spec.json holds for
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, str) and re.fullmatch(r"[0-9]{1,6}", v):
+        v = int(v)
+    if not isinstance(v, int):
+        return None
+    return v if lim["timeoutSecondsMin"] <= v <= cap else None
+
+
 def update_limits(hid, max_iterations=None, timeout=None):
     if hid not in WRITABLE_HARNESSES:
         return {"error": "harness not managed by this console"}
     kwargs = {"harnessId": hid, "clientToken": secrets.token_hex(20)}
+    if timeout is not None:
+        secs = _timeout_seconds(timeout)
+        if secs is None:
+            lim = RUN_QA_SPEC["limits"]
+            return {"error": lim["error"].format(min=lim["timeoutSecondsMin"], max=RUN_QA_SPEC["lease"]["harnessTimeoutSeconds"]),
+                    "httpStatus": lim["status"]}
+        kwargs["timeoutSeconds"] = secs
     if max_iterations is not None:
         kwargs["maxIterations"] = int(max_iterations)
-    if timeout is not None:
-        kwargs["timeoutSeconds"] = int(timeout)
     ctl.update_harness(**kwargs)
     return {"ok": True}
 
@@ -1619,8 +1638,8 @@ def handler(event, context):
         if method == "POST" and path == "/api/limits":
             if not _authed(headers):
                 return _resp(401, {"error": "unauthorized"})
-            res = update_limits(body.get("id", ""), body.get("maxIterations"), body.get("timeout"))
-            return _resp(403 if res.get("error") else 200, res)
+            res = dict(update_limits(body.get("id", ""), body.get("maxIterations"), body.get("timeout")))
+            return _resp(res.pop("httpStatus", 403 if res.get("error") else 200), res)
         if method == "POST" and path == "/api/insights-report":
             if not _authed(headers):
                 return _resp(401, {"error": "unauthorized"})

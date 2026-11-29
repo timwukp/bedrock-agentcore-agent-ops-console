@@ -57,6 +57,10 @@ from writes:
       grants `PassRole` only on the two harnesses' roles, and only when passed to
       `bedrock-agentcore.amazonaws.com`. Before this change none of the three was granted, so Save
       skill, Save limits and Apply prompt all failed.
+  - **Save limits is bounded:** `POST /api/limits` refuses a `timeout` outside 1–3600 s
+    (`src/run_qa_spec.json` `lease.harnessTimeoutSeconds`). The CI loop holds the shared harness lease
+    for 3600 s after an invoke (token-monitoring `ci-agent/invoke_hold_spec.json`), so a longer harness
+    timeout would let it release the lease while a run may still be going.
   - **Not granted:** Secrets Manager, and `InvokeAgentRuntimeCommand`, which runs commands as a
     runtime's role.
   - **Still on `*`:** list, metrics and cost calls, which have no resource-level scope. Bedrock

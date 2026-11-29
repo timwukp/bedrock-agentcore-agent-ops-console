@@ -205,7 +205,7 @@ def spec_carries_the_client_and_lease_contract():
     assert LEASE["extendAtInvoke"] is True and LEASE["release"] == "normal-end-only", LEASE
     assert set(LEASE["normalEnd"]["stopReasons"]) == {"end_turn", "max_tokens", "stop_sequence", "hook_stopped"}
     assert "tool_use" not in LEASE["normalEnd"]["stopReasons"]
-    assert "limits" not in SPEC, "the limits block belongs to another change"
+    assert "harnessTimeoutSeconds" not in SPEC.get("limits", {}), "one source: Save limits caps at lease.harnessTimeoutSeconds (#16)"
     o = SPEC["order"]
     assert o.index("check lease") < o.index("extend lease") < o.index("invoke harness"), o
 
@@ -241,6 +241,18 @@ def data_client_makes_exactly_one_attempt():
         REAL_DATA.meta.events.unregister("before-send.bedrock-agentcore.InvokeHarness", refuse)
     assert len(attempts) == 1, f"{len(attempts)} attempts"
 
+
+
+@test
+def spec_files_have_no_duplicate_keys():
+    """json.load keeps the last of two equal keys silently; a merge can create one (lease.harnessTimeoutSeconds did)."""
+    def strict(pairs):
+        keys = [k for k, _ in pairs]
+        dup = sorted({k for k in keys if keys.count(k) > 1})
+        assert not dup, f"duplicate keys {dup}"
+        return dict(pairs)
+    for p in sorted((WT / "src").glob("*.json")):
+        json.loads(p.read_text(), object_pairs_hook=strict)
 
 @test
 def lambda_timeout_is_900_in_both_deploy_paths():
