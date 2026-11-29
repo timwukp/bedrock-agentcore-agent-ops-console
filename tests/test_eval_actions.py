@@ -125,17 +125,21 @@ class FakeLogs:
     class exceptions:
         ResourceNotFoundException = type("ResourceNotFoundException", (Exception,), {})
 
-    def __init__(self, sids):
-        self.sids, self.queries = list(sids), []
+    def __init__(self, sids, spans=None):
+        """sids: sessions in the runtime log group. spans: sessions with an ended root agent span in aws/spans
+        (default: all of them). Each query answers from the log group it names."""
+        self.sids, self.spans, self.queries = list(sids), list(sids if spans is None else spans), []
 
     def start_query(self, **kw):
         self.queries.append(kw)
-        return {"queryId": "q1"}
+        return {"queryId": str(len(self.queries) - 1)}
 
     def get_query_results(self, queryId):
+        q = self.queries[int(queryId)]
+        rows = self.spans if q["logGroupName"] == SPEC["sessions"]["scoreableLogGroup"] else self.sids
         return {"status": "Complete",
                 "results": [[{"field": "sid", "value": s}, {"field": "first", "value": "2026-11-28 10:00:00.000"}]
-                            for s in self.sids]}
+                            for s in rows]}
 
 
 QA_SIDS = ["admin-qa-f85f2e78b221-0-aa3908966d163498", "qa-ci-bd395df8797882ab78f5ef7b9f1c9e2c-admin",
@@ -144,8 +148,8 @@ QA_SIDS = ["admin-qa-f85f2e78b221-0-aa3908966d163498", "qa-ci-bd395df8797882ab78
 WANT_SIDS = [s for s in QA_SIDS if re.match(SPEC["sessions"]["idPattern"], s)]
 
 
-def setup(sids=QA_SIDS, **data_kw):
-    lf.data, lf.ctl, lf.logsc = FakeData(**data_kw), FakeCtl(), FakeLogs(sids)
+def setup(sids=QA_SIDS, spans=None, **data_kw):
+    lf.data, lf.ctl, lf.logsc = FakeData(**data_kw), FakeCtl(), FakeLogs(sids, spans)
     lf._EVAL_NOW = lambda: NOW
     return lf.data
 
@@ -179,9 +183,63 @@ def score_session_query_is_bounded_to_the_lookback_window():
     setup()
     lf.start_batch_eval()
     (q,) = lf.logsc.queries
-    assert q["logGroupName"] == LOG_GROUP, q
+    assert q["logGroupName"] == SPEC["sessions"]["scoreableLogGroup"], q
     assert q["endTime"] - q["startTime"] == SPEC["sessions"]["lookbackHours"] * 3600, q
     assert q["endTime"] == int(NOW.timestamp()), q
+
+
+@test
+def score_selects_only_sessions_with_an_ended_root_agent_span():
+    """A session cut off mid-run has no root agent span and is rejected by the evaluator ('no spans to evaluate')."""
+    truncated = "admin-qa-f85f2e78b221-0-aa3908966d163498"
+    assert truncated in WANT_SIDS, "the fixture must offer the truncated session as a QA id"
+    ended = [s for s in WANT_SIDS if s != truncated]
+    d = setup(sids=WANT_SIDS, spans=ended)
+    r = lf.start_batch_eval()
+    (req,) = d.ops("StartBatchEvaluation")
+    sids = req["dataSourceConfig"]["cloudWatchLogs"]["filterConfig"]["sessionIds"]
+    assert truncated not in sids and sids == ended, sids
+    assert r["sessions"] == len(ended), r
+    (q,) = lf.logsc.queries
+    assert 'gen_ai.operation.name = "invoke_agent"' in q["queryString"], q["queryString"]
+    assert f'service.name = "{SERVICE}"' in q["queryString"], q["queryString"]
+
+
+@test
+def insights_use_the_same_scoreable_sessions():
+    truncated = "admin-qa-f85f2e78b221-0-aa3908966d163498"
+    d = setup(sids=WANT_SIDS, spans=[s for s in WANT_SIDS if s != truncated])
+    lf.start_insights_report()
+    (req,) = d.ops("StartBatchEvaluation")
+    assert truncated not in req["dataSourceConfig"]["cloudWatchLogs"]["filterConfig"]["sessionIds"]
+
+
+@test
+def no_scoreable_session_refuses_and_starts_nothing():
+    d = setup(sids=WANT_SIDS, spans=[])
+    r = lf.start_batch_eval()
+    assert r.get("httpStatus") == 400 and "error" in r, r
+    assert not d.ops("StartBatchEvaluation")
+
+
+@test
+def a_service_name_that_could_break_the_query_is_refused():
+    d = setup()
+    lf.ctl.get_harness = lambda harnessId: {"harness": {"harnessId": harnessId, "systemPrompt": [{"text": LIVE_PROMPT}],
+        "environment": {"agentCoreRuntimeEnvironment": {"agentRuntimeId": RUNTIME_ID, 'agentRuntimeName': 'x" or 1=1 or "'}}}}
+    try:
+        r = lf.start_batch_eval()
+    except Exception as e:  # noqa: BLE001 - refusing by raising is acceptable too, as long as nothing is queried
+        r = {"error": str(e)}
+    assert "error" in r, r
+    assert not lf.logsc.queries and not d.ops("StartBatchEvaluation"), lf.logsc.queries
+
+
+@test
+def recommendation_window_still_counts_the_runtime_log_group():
+    setup()
+    lf.start_native_recommendation(NOW.isoformat())
+    assert [q["logGroupName"] for q in lf.logsc.queries] == [LOG_GROUP], lf.logsc.queries
 
 
 @test

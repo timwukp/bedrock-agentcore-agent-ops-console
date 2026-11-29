@@ -6,12 +6,15 @@
     "endpoint": "DEFAULT"
   },
   "sessions": {
-    "_doc": "Which sessions count as 'recent QA sessions': CI runs (qa-ci-*) and console runs (admin-qa-*), found with Logs Insights in the runtime log group. Probes and verification sessions are excluded. maxSessions bounds the cost of one click.",
+    "_doc": "Which sessions count as 'recent QA sessions': CI runs (qa-ci-*) and console runs (admin-qa-*) that can be scored. A session is scoreable only once its root agent span (OTel gen_ai.operation.name = invoke_agent) has been exported, which happens when the session ENDS: a session cut off mid-run has tool and model spans but no root span, and the evaluator rejects it ('no spans to evaluate', seen live 2026-11-29 on admin-qa-f85f2e78\u2026). So they are selected from the span index (aws/spans), for this harness's service only. maxSessions bounds the cost of one click. `query` (the runtime log group) is still what the recommendation window counts.",
     "lookbackHours": 168,
     "maxSessions": 10,
     "idPattern": "^(qa-ci-|admin-qa-)[A-Za-z0-9-]{1,90}$",
     "query": "parse @message /\"session\\.id\":\"(?<sid>[^\"]+)\"/ | filter ispresent(sid) | stats min(@timestamp) as first by sid | sort first desc | limit 200",
-    "queryTimeoutS": 20
+    "queryTimeoutS": 20,
+    "scoreableLogGroup": "aws/spans",
+    "scoreableQuery": "filter attributes.gen_ai.operation.name = \"invoke_agent\" and resource.attributes.service.name = \"{service}\" | stats min(@timestamp) as first by attributes.session.id as sid | sort first desc | limit 200",
+    "servicePattern": "^[A-Za-z0-9_.-]{1,100}$"
   },
   "score": {
     "namePrefix": "ops_console_score_",
