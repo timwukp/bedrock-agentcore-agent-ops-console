@@ -18,10 +18,18 @@
     "default": null,
     "why": "Harness endpoint to invoke (plan WS3). Dormant: when unset, invoke_harness gets no qualifier, which is today's behaviour."
   },
+  "limits": {
+    "why": "POST /api/limits must not set a harness timeout longer than the CI lease hold (token-monitoring feature-53 PR B holds for 3600 s, because the CI role cannot read the live timeout). The Harness repo's tighten_harness_config.py is bounded the same way (H1).",
+    "maxFrom": "lease.harnessTimeoutSeconds (one source: the cap is the hold)",
+    "timeoutSecondsMin": 1,
+    "status": 400,
+    "error": "timeout must be a whole number of seconds from {min} to {max} (the CI lease hold)"
+  },
   "lease": {
     "why": "One signed-in UI QA run at a time on the shared UI harness and QA logins, shared with the CI loop (token-monitoring feature-53). The rules are harness_lock_spec.json, vendored next to this file.",
     "owner": "ops-console:{batchId}",
     "runId": "the session id (admin-qa-<batch>-<i>-<hex>)",
+    "harnessTimeoutSeconds": 3600,
     "waitSeconds": 0,
     "busyStatus": "busy: the UI harness lease is held by another run",
     "lostNote": "the harness lease was lost mid-run; the password is still valid until the next rotation"
