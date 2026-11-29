@@ -18,7 +18,7 @@
   "refNote": "token-monitoring main after PR #134 (feature-53 part 1) merged, 2026-11-28T12:24:16Z",
   "guard": {
     "source": "timwukp/Harness-agentic-AI-agent-best-practices-and-use-case agentcore/hooks/qa_tool_guard/",
-    "ref": "c839d7c025b4 (main after #91/#92); hashes equal that commit's SHA256SUMS",
+    "ref": "a47f9b2aadb0 (main after #95: two multi-cycle stream cases); hashes equal that commit's SHA256SUMS",
     "files": {
       "qa_tool_guard_spec.json": {
         "upstreamPath": "agentcore/hooks/qa_tool_guard/qa_tool_guard_spec.json",
@@ -27,7 +27,7 @@
       },
       "qa_tool_guard_stream_cases.json": {
         "upstreamPath": "agentcore/hooks/qa_tool_guard/qa_tool_guard_stream_cases.json",
-        "sha256": "3211dbb068fb8bb4a7c2617c425fcc4298f27c8219e397acac3ef0c28ffbed7c",
+        "sha256": "825ac4f0263a2d74707474ff6f470687c68db1cb8ee751e118793141930196da",
         "role": "test only: tests/test_run_qa_guard.py replays every stream; not shipped"
       }
     }
