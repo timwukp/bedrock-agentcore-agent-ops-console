@@ -106,7 +106,7 @@ class AdminDashboardStack(cdk.Stack):
             function_name="agent-cicd-admin",
             runtime=lambda_.Runtime.PYTHON_3_12,
             handler="lambda_function.handler",
-            timeout=cdk.Duration.minutes(5),
+            timeout=cdk.Duration.seconds(900),  # the Lambda maximum; Run QA streams for minutes (run_qa_spec.json harnessClient)
             memory_size=512,
             # bundle vendored boto3 (Lambda's builtin may predate AgentCore harness APIs)
             code=lambda_.Code.from_asset(
