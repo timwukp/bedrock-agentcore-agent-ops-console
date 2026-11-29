@@ -312,9 +312,11 @@ def rendered_policy_is_scoped():
     rows = actions_and_resources(pol)
     acts = {a for a, _ in rows}
     assert not any(a.startswith("secretsmanager:") for a in acts), "secret read still granted"
-    for gone in ("bedrock-agentcore:InvokeAgentRuntimeCommand", "bedrock-agentcore:StartBatchEvaluation",
-                 "bedrock-agentcore:StartRecommendation"):
-        assert gone not in acts, gone
+    # StartBatchEvaluation / StartRecommendation are granted again (src/eval_actions_spec.json): the stubs that
+    # justified removing them claimed the SDK lacked the operations, and botocore 1.43.120 has them.
+    assert "bedrock-agentcore:InvokeAgentRuntimeCommand" not in acts
+    assert not any(re.match(r"bedrock-agentcore:(Delete|Stop)(BatchEvaluation|Recommendation)$", a) for a in acts), \
+        "the console never stops or deletes evaluations"
     for a, res in rows:
         if a in ("bedrock-agentcore:UpdateHarness", "bedrock-agentcore:InvokeHarness", "bedrock-agentcore:GetHarness",
                  "bedrock-agentcore:InvokeAgentRuntime", "bedrock-agentcore:UpdateAgentRuntime") or a.startswith("s3:"):
@@ -368,6 +370,12 @@ CALL_ACTION = {
     "ce.get_cost_and_usage": "ce:GetCostAndUsage", "runs_tbl.put_item": "dynamodb:PutItem",
     "runs_tbl.get_item": "dynamodb:GetItem", "runs_tbl.update_item": "dynamodb:UpdateItem",
     "runs_tbl.scan": "dynamodb:Scan",
+    "data.start_batch_evaluation": "bedrock-agentcore:StartBatchEvaluation",
+    "data.get_batch_evaluation": "bedrock-agentcore:GetBatchEvaluation",
+    "data.list_batch_evaluations": "bedrock-agentcore:ListBatchEvaluations",
+    "data.start_recommendation": "bedrock-agentcore:StartRecommendation",
+    "data.get_recommendation": "bedrock-agentcore:GetRecommendation",
+    "data.list_recommendations": "bedrock-agentcore:ListRecommendations",
 }
 
 

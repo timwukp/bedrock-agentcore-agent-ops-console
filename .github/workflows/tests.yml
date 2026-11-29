@@ -28,3 +28,4 @@ jobs:
       - run: python tests/test_run_qa_guard.py
       - run: python tests/test_update_limits.py
       - run: python tests/test_run_qa_deadline.py
+      - run: python tests/test_eval_actions.py

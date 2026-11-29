@@ -17,13 +17,23 @@ but the dashboard works with any AgentCore harness/runtime setup.
 | **Observability** | Per-harness invocations / sessions / latency / error-rate stat tiles, 7-day daily-invocations column chart, token usage | `AWS/Bedrock-AgentCore` CloudWatch metrics + EMF `gen_ai.client.token.usage` |
 | **Cost** | Month-to-date **billed** cost split into AgentCore platform / Bedrock inference / CloudWatch observability, 30-day daily-cost chart, near-real-time **estimated** per-harness runtime cost, per-fan-out-run cost attribution, optional per-cost-allocation-tag breakdown | Cost Explorer `GetCostAndUsage` + vended `CPUUsed-vCPUHours` / `MemoryUsed-GBHours` CloudWatch metrics — see [Cost telemetry](#cost-telemetry--where-the-numbers-come-from) |
 | **Evaluations** | Online evaluation score gauges (Builtin.Correctness / GoalSuccessRate / ToolSelectionAccuracy) over the last `EVAL_WINDOW_DAYS` (default 90), aggregated server-side with CloudWatch Logs Insights and cached `EVAL_CACHE_TTL_S` (600 s), one-click **batch evaluation** of recent QA sessions (offline scoring in minutes) | AgentCore Evaluations (online configs + data-plane `StartBatchEvaluation`) |
-| **Optimizations** | Animated clickable how-it-works flow, **AI Insights** (failure root-cause clusters, user intents, execution summaries — on-demand reports), **AWS-native prompt recommendations** (`StartRecommendation`) and Bedrock-drafted alternatives, one-click apply via `UpdateHarness` | AgentCore Optimizations (data-plane SDK) + Bedrock |
+| **Optimizations** | Animated clickable how-it-works flow, **AI Insights** (failure root-cause clusters, user intents, execution summaries — on-demand reports), **AWS-native prompt recommendations** (`StartRecommendation`, review only) and Bedrock-drafted alternatives (one-click apply via `UpdateHarness`) | AgentCore Optimizations (data-plane SDK) + Bedrock |
 
-> **Currently disabled:** batch evaluation, AWS-native recommendations and on-demand insights
-> reports are placeholder stubs in `src/lambda_function.py` (their buttons report "not available").
-> The pinned boto3 exposes the underlying APIs, so restoring them is a follow-up. Their IAM grants
-> (`BatchEval`, `NativeRecs` in `deploy/iam-policy.json`) were removed with the stubs; add them back
-> when you restore the features.
+> **Evaluations and Optimizations actions** ([`src/eval_actions_spec.json`](src/eval_actions_spec.json)):
+> - **Score recent QA sessions** and **Generate report now** start a `StartBatchEvaluation` over the newest
+>   `qa-ci-*` / `admin-qa-*` sessions found in the UI harness's runtime log group (last 168 h, at most 10
+>   sessions), with the spec's evaluators or insights. The runtime is read from `GetHarness`.
+> - **Generate from traces** starts a `SYSTEM_PROMPT_RECOMMENDATION` from the harness's live prompt and the
+>   same log group's traces. A recommendation reads every session in its window, so it is refused when the
+>   window holds more than 50.
+> - One run of each kind at a time; names start `ops_console_score_`, `ops_console_insights_`, `ops_console_rec_`.
+>   Only those (and the older `ui_qa_*` runs) are listed or readable through the public routes.
+> - **Applying an AWS-native recommendation from the console is disabled** (`403`): the UI harness prompt is
+>   managed by `tighten_harness_config.py` in the Harness repo. The console shows the explanation and the
+>   recommended prompt's length; copy the prompt into that change instead.
+> - IAM: the `EvalActions` statement in `deploy/iam-policy.json` (Start/Get/List for batch evaluations and
+>   recommendations; never Stop or Delete). The service reads the logs with the caller's permissions (FAS),
+>   which `AgentCoreLogsRead` and `LogsDescribeAndFas` already grant.
 
 Write actions (fan-out, apply, generate) are protected by **Cognito login** (8-hour access tokens,
 server-side validation via `cognito-idp:GetUser`). Read-only views need no sign-in.
