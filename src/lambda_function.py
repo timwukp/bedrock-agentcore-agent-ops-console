@@ -1335,12 +1335,12 @@ def _ui_traces():
             f"{env['agentRuntimeName']}.{t['endpoint']}")
 
 
-def _window_sessions(log_group, hours):
-    """Session ids seen in the runtime log group over the last `hours`, newest first (Logs Insights)."""
+def _window_sessions(log_group, hours, query=None):
+    """Session ids in `log_group` over the last `hours`, newest first (Logs Insights). Default query: the runtime log."""
     end = int(_EVAL_NOW().timestamp())
     s = EVAL_SPEC["sessions"]
     qid = logsc.start_query(logGroupName=log_group, startTime=end - int(hours) * 3600, endTime=end,
-                            queryString=s["query"])["queryId"]
+                            queryString=query or s["query"])["queryId"]
     deadline = time.time() + s["queryTimeoutS"]
     while True:
         r = logsc.get_query_results(queryId=qid)
@@ -1359,10 +1359,15 @@ def _window_sessions(log_group, hours):
     return out
 
 
-def _recent_qa_sessions(log_group):
+def _recent_qa_sessions(service):
+    """Recent QA sessions the evaluator can score: those whose root agent span (gen_ai.operation.name = invoke_agent)
+    reached the span index, which happens only when a session ends. A cut-off session has none and would fail."""
     s = EVAL_SPEC["sessions"]
+    if not re.fullmatch(s["servicePattern"], service or ""):
+        raise ValueError("unexpected harness service name; refusing to build the span query")
+    query = s["scoreableQuery"].format(service=service)
     pat = re.compile(s["idPattern"])
-    return [x for x in _window_sessions(log_group, s["lookbackHours"]) if pat.match(x)][:s["maxSessions"]]
+    return [x for x in _window_sessions(s["scoreableLogGroup"], s["lookbackHours"], query) if pat.match(x)][:s["maxSessions"]]
 
 
 def _name(prefix):
@@ -1401,7 +1406,7 @@ def _start_batch(kind, **extra):
         return {"error": f"{running['batchEvaluationName']} is still {running['status']}; wait for it to finish",
                 "httpStatus": 409}
     log_group, service = _ui_traces()
-    sids = _recent_qa_sessions(log_group)
+    sids = _recent_qa_sessions(service)
     if not sids:
         return {"error": f"no QA sessions (qa-ci-*, admin-qa-*) in the last {EVAL_SPEC['sessions']['lookbackHours']} h "
                          "— run QA first", "httpStatus": 400}

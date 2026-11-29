@@ -21,8 +21,9 @@ but the dashboard works with any AgentCore harness/runtime setup.
 
 > **Evaluations and Optimizations actions** ([`src/eval_actions_spec.json`](src/eval_actions_spec.json)):
 > - **Score recent QA sessions** and **Generate report now** start a `StartBatchEvaluation` over the newest
->   `qa-ci-*` / `admin-qa-*` sessions found in the UI harness's runtime log group (last 168 h, at most 10
->   sessions), with the spec's evaluators or insights. The runtime is read from `GetHarness`.
+>   `qa-ci-*` / `admin-qa-*` sessions that have **ended**: their root agent span (`gen_ai.operation.name =
+>   invoke_agent`) is in the span index `aws/spans` for this harness's service (last 168 h, at most 10 sessions).
+>   A session cut off mid-run has no root span and the evaluator would reject it. The service is read from `GetHarness`.
 > - **Generate from traces** starts a `SYSTEM_PROMPT_RECOMMENDATION` from the harness's live prompt and the
 >   same log group's traces. A recommendation reads every session in its window, so it is refused when the
 >   window holds more than 50.
