@@ -1,0 +1,73 @@
+{
+  "_doc": "Evaluations and Optimizations actions: score recent QA sessions, generate an insights report, generate a system-prompt recommendation. lambda_function.py and tests/test_eval_actions.py both read this file. Request shapes are those of botocore 1.43.120 bedrock-agentcore (StartBatchEvaluation, StartRecommendation), the same shapes the initial release (8afba0b) used and that produced the COMPLETED recommendation ui_qa_rec_af531d.",
+  "traces": {
+    "_doc": "The UI harness's runtime is read from GetHarness (environment.agentCoreRuntimeEnvironment), never guessed. Log group = <prefix><agentRuntimeId>-<endpoint>; service name = <agentRuntimeName>.<endpoint>.",
+    "logGroupPrefix": "/aws/bedrock-agentcore/runtimes/",
+    "endpoint": "DEFAULT"
+  },
+  "sessions": {
+    "_doc": "Which sessions count as 'recent QA sessions': CI runs (qa-ci-*) and console runs (admin-qa-*), found with Logs Insights in the runtime log group. Probes and verification sessions are excluded. maxSessions bounds the cost of one click.",
+    "lookbackHours": 168,
+    "maxSessions": 10,
+    "idPattern": "^(qa-ci-|admin-qa-)[A-Za-z0-9-]{1,90}$",
+    "query": "parse @message /\"session\\.id\":\"(?<sid>[^\"]+)\"/ | filter ispresent(sid) | stats min(@timestamp) as first by sid | sort first desc | limit 200",
+    "queryTimeoutS": 20
+  },
+  "score": {
+    "namePrefix": "ops_console_score_",
+    "evaluators": [
+      "Builtin.Correctness",
+      "Builtin.GoalSuccessRate",
+      "Builtin.ToolSelectionAccuracy"
+    ],
+    "description": "Score recent QA sessions (ops console)"
+  },
+  "insights": {
+    "namePrefix": "ops_console_insights_",
+    "insights": [
+      "Builtin.Insight.FailureAnalysis",
+      "Builtin.Insight.UserIntent",
+      "Builtin.Insight.ExecutionSummary"
+    ],
+    "description": "On-demand insights report (ops console)"
+  },
+  "recommendation": {
+    "_doc": "A recommendation reads every session in its time window (it has no session-id filter), so the window is counted first and the start is refused above maxSessionsInWindow.",
+    "namePrefix": "ops_console_rec_",
+    "type": "SYSTEM_PROMPT_RECOMMENDATION",
+    "evaluatorArn": "arn:aws:bedrock-agentcore:::evaluator/Builtin.GoalSuccessRate",
+    "lookbackHours": 168,
+    "maxSessionsInWindow": 50,
+    "description": "System-prompt recommendation from recent traces (ops console)"
+  },
+  "apply": {
+    "_doc": "Applying a recommendation to the live harness is out of scope: the harness prompt is managed by tighten_harness_config.py in the Harness repo, and a console write would be reverted or would fight it.",
+    "enabled": false,
+    "error": "Applying a recommendation from the console is disabled: the UI harness prompt is managed by tighten_harness_config.py (Harness repo). Copy the recommended prompt into that change instead."
+  },
+  "listing": {
+    "_doc": "Only these name prefixes are shown or readable through the public GET routes. The account also hosts unrelated (llmops) batch evaluations and recommendations. scoreDetailMax bounds the GetBatchEvaluation calls one public GET /api/batch-evals makes (the page shows 5); the live list omits evaluationResults.",
+    "scorePrefixes": [
+      "ops_console_score_",
+      "ui_qa_dash_"
+    ],
+    "insightsPrefixes": [
+      "ops_console_insights_",
+      "ui_qa_insights_",
+      "ui_qa_ins_rpt"
+    ],
+    "recommendationPrefixes": [
+      "ops_console_rec_",
+      "ui_qa_rec_",
+      "ui_qa_prompt_rec"
+    ],
+    "max": 10,
+    "scoreDetailMax": 5
+  },
+  "busyStatuses": [
+    "PENDING",
+    "IN_PROGRESS",
+    "STOPPING"
+  ],
+  "nameIdLength": 6
+}

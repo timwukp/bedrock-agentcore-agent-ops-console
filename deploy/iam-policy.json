@@ -81,6 +81,19 @@
       "Resource": "*"
     },
     {
+      "Sid": "EvalActions",
+      "Effect": "Allow",
+      "Action": [
+        "bedrock-agentcore:StartBatchEvaluation",
+        "bedrock-agentcore:GetBatchEvaluation",
+        "bedrock-agentcore:ListBatchEvaluations",
+        "bedrock-agentcore:StartRecommendation",
+        "bedrock-agentcore:GetRecommendation",
+        "bedrock-agentcore:ListRecommendations"
+      ],
+      "Resource": "*"
+    },
+    {
       "Sid": "CWMetricsRead",
       "Effect": "Allow",
       "Action": [
