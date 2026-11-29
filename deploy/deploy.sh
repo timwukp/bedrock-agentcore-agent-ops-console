@@ -127,9 +127,9 @@ ENV_VARS="Variables={REGION=$REGION,UI_HARNESS=$UI_HARNESS,BUGFIX_HARNESS=$BUGFI
 if aws lambda get-function --function-name "$FN" --region "$REGION" >/dev/null 2>&1; then
   aws lambda update-function-code --function-name "$FN" --zip-file fileb:///tmp/admin-dashboard.zip --region "$REGION" >/dev/null
   aws lambda wait function-updated --function-name "$FN" --region "$REGION"
-  aws lambda update-function-configuration --function-name "$FN" --environment "$ENV_VARS" --region "$REGION" >/dev/null
+  aws lambda update-function-configuration --function-name "$FN" --timeout 900 --environment "$ENV_VARS" --region "$REGION" >/dev/null  # 900: the Lambda maximum; Run QA streams for minutes (run_qa_spec.json harnessClient)
 else
-  aws lambda create-function --function-name "$FN" --runtime python3.12 --timeout 300 --memory-size 512 \
+  aws lambda create-function --function-name "$FN" --runtime python3.12 --timeout 900 --memory-size 512 \
     --role "arn:aws:iam::$ACCOUNT_ID:role/$ROLE" --handler lambda_function.handler \
     --zip-file fileb:///tmp/admin-dashboard.zip --environment "$ENV_VARS" --region "$REGION" >/dev/null
 fi
