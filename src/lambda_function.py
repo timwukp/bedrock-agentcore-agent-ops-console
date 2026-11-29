@@ -22,6 +22,7 @@ import os
 import re
 import secrets
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -30,10 +31,11 @@ from collections import Counter
 from datetime import datetime, timezone
 
 import boto3
+from botocore.config import Config as BotoConfig
 
 # Vendored modules (harness_lock.py and its spec) ship next to this file; see VENDORED.json.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from harness_lock import HarnessLock, LockBusy  # noqa: E402
+from harness_lock import SPEC as LOCK_SPEC, HarnessLock, LockBusy, fmt as lock_fmt, parse as lock_parse  # noqa: E402
 
 REGION = os.environ.get("AWS_REGION", "us-east-1")
 ACCOUNT_ID = os.environ.get("ACCOUNT_ID") or boto3.client("sts", region_name=REGION).get_caller_identity()["Account"]
@@ -82,7 +84,12 @@ COGNITO_POOL_ID = os.environ.get("COGNITO_POOL_ID", "")
 COGNITO_CLIENT_ID = os.environ.get("COGNITO_CLIENT_ID", "")
 
 ctl = boto3.client("bedrock-agentcore-control", region_name=REGION)
-data = boto3.client("bedrock-agentcore", region_name=REGION)
+# InvokeHarness streams idle through model thinking, tool time and synchronous hooks: botocore's 60 s default read
+# timeout cut a live session (run_qa_spec.json 'harnessClient'). No retries: a retry would start a second session.
+_HC = RUN_QA_SPEC["harnessClient"]
+data = boto3.client("bedrock-agentcore", region_name=REGION, config=BotoConfig(
+    read_timeout=_HC["readTimeoutSeconds"], connect_timeout=_HC["connectTimeoutSeconds"],
+    retries={"max_attempts": _HC["retries"]}, tcp_keepalive=_HC["tcpKeepalive"]))
 s3 = boto3.client("s3", region_name=REGION)
 lam = boto3.client("lambda", region_name=REGION)
 lock_s3 = s3          # the UI harness lease lives in QA_BUCKET (harness_lock_spec.json key)
@@ -450,6 +457,76 @@ class _LeaseLost(Exception):
     """The lease ran out before the harness call."""
 
 
+class _LeaseNotExtended(Exception):
+    """The lease could not be extended to cover the harness session (run_qa_spec.json lease.extendAtInvoke)."""
+
+
+class RunQaLease(HarnessLock):
+    """The vendored HarnessLock plus a hold (run_qa_spec.json lease.extendAtInvoke): extend_to() raises the lease's
+    expiry to a fixed time, and every later renewal keeps at least that expiry. The extension and the heartbeat's
+    renewals are serialized, so they never write with the same ETag and turn each other into a 412."""
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.hold_until = 0
+        self._mu = threading.Lock()
+
+    def _lease(self, acquired_at, now):
+        body = json.loads(super()._lease(acquired_at, now))
+        if self.hold_until > lock_parse(body["expiresAt"]):
+            body["expiresAt"] = lock_fmt(self.hold_until)
+        return json.dumps(body).encode()
+
+    def renew(self):
+        with self._mu:
+            return super().renew()
+
+    def extend_to(self, until) -> bool:
+        """Hold the lease until `until`; True only once a re-read shows this run holding it at least that long."""
+        with self._mu:
+            self.hold_until = max(self.hold_until, int(until))
+            if not super().renew():
+                return False
+            lease, _ = self._read()
+        return bool(lease) and lease["runId"] == self.run_id and lease["owner"] == self.owner \
+            and lock_parse(lease["expiresAt"]) >= int(until)
+
+    def expires_at(self) -> str:
+        """The expiry our last successful write set."""
+        return lock_fmt(max(self.hold_until, (self.last_renewed_at or 0) + LOCK_SPEC["ttlSeconds"]))
+
+
+_NORMAL_STOPS = frozenset(RUN_QA_SPEC["lease"]["normalEnd"]["stopReasons"])
+
+
+class _StreamEnd:
+    """Watches the harness stream for a normal end (run_qa_spec.json lease.normalEnd): the last messageStop's
+    stopReason is a normal one, a metadata event follows it (hookEvent may come between), nothing else follows it,
+    no exception event arrives, and the stream closes without an error."""
+
+    def __init__(self):
+        self.reason, self.metadata, self.error, self.closed = None, False, False, False
+
+    def watch(self, stream):
+        for event in stream:
+            self._see(event)
+            yield event
+        self.closed = True
+
+    def _see(self, event):
+        if not isinstance(event, dict) or any(str(k).endswith("Exception") for k in event):
+            self.error = True
+        elif "messageStop" in event:
+            self.reason, self.metadata = (event["messageStop"] or {}).get("stopReason"), False
+        elif "metadata" in event:
+            self.metadata = self.reason is not None
+        elif "hookEvent" not in event:  # a new message, a content block, anything else: the last stop wasn't last
+            self.reason, self.metadata = None, False
+
+    def normal(self) -> bool:
+        return self.closed and not self.error and self.metadata and self.reason in _NORMAL_STOPS
+
+
 def _rotation_mode() -> str:
     rot = RUN_QA_SPEC["rotation"]
     v = (os.environ.get(rot["env"]) or rot["default"]).strip().lower()
@@ -666,12 +743,18 @@ def start_qa_fanout(concurrency, url, now_iso):
     return batch
 
 
+def _ended_marker(sid) -> str:
+    """The batch item's attribute for one session's harnessEnded (run_qa_spec.json lease.harnessEndedMarker)."""
+    return RUN_QA_SPEC["lease"]["harnessEndedMarker"].format(session=sid)
+
+
 def run_one_session(batch_id, i, url):
     """Async worker: one QA smoke session against the target; record result to DynamoDB."""
     sid = f"admin-qa-{batch_id}-{i}-{secrets.token_hex(8)}"
     status = "done"
     t0 = datetime.now(timezone.utc).isoformat()
     calls, hook_events, invoked = [], [], False
+    attempted, harness_ended = False, False  # attempted: from here the harness session may exist
     lease_cfg, rot = RUN_QA_SPEC["lease"], RUN_QA_SPEC["rotation"]
     lock, lease_state, note = None, "none", ""
     rotation = {"before": "skipped", "after": "skipped"}
@@ -682,7 +765,7 @@ def run_one_session(batch_id, i, url):
         if not qa_url_allowed(url):  # the async event can be sent by anyone allowed to invoke us
             raise ValueError("url not allowed")
         # One signed-in run at a time, shared with CI (harness_lock_spec.json): take the lease first, never wait.
-        lock = HarnessLock(lock_s3, QA_BUCKET, lease_cfg["owner"].format(batchId=batch_id), sid, clock=LEASE_CLOCK)
+        lock = RunQaLease(lock_s3, QA_BUCKET, lease_cfg["owner"].format(batchId=batch_id), sid, clock=LEASE_CLOCK)
         try:
             lock.acquire(lease_cfg["waitSeconds"])
         except LockBusy:
@@ -696,23 +779,37 @@ def run_one_session(batch_id, i, url):
                 raise RuntimeError(f"rotation before {rotation['before']}")
         if lock.is_lost():  # checkBeforeEachStep
             raise _LeaseLost()
+        if lease_cfg["extendAtInvoke"]:  # cover the harness's whole lifetime before it can start
+            hold = int(LEASE_CLOCK()) + lease_cfg["harnessTimeoutSeconds"] + LOCK_SPEC["clockSkewSeconds"]
+            if not lock.extend_to(hold):
+                raise _LeaseNotExtended()
+        if runs_tbl:  # "not ended" is on record before the harness can start; no marker, no invoke
+            runs_tbl.update_item(Key={"id": batch_id}, UpdateExpression="SET #he = :he",
+                                 ExpressionAttributeNames={"#he": _ended_marker(sid)},
+                                 ExpressionAttributeValues={":he": False})
+        attempted = True
         resp = data.invoke_harness(**_with_qualifier(
             harnessArn=UI_HARNESS_ARN, runtimeSessionId=sid, actorId="admin-panel",
             messages=[{"role": "user", "content": [{"text":
                 f"Smoke test {url}: log in (creds from Secrets Manager {SECRET_ID}), visit each "
                 f"page once, report one-line PASS/FAIL per page. Session #{i}.\n\n{SAFETY_RULES}"}]}]))
         invoked = True
-        _collect_tool_calls(resp["stream"], calls, hook_events)
+        end = _StreamEnd()
+        _collect_tool_calls(end.watch(resp["stream"]), calls, hook_events)
+        harness_ended = end.normal()
     except _RunQaDisabled:
         status = RUN_QA_SPEC["disabled"]["workerStatus"]
     except _LeaseBusy:
         status = lease_cfg["busyStatus"]
     except _LeaseLost:
         status = "error: the harness lease was lost before the harness call"
+    except _LeaseNotExtended:
+        status = lease_cfg["notExtendedStatus"]
     except Exception as e:
         status = "error: " + _scrub(e)[:120]
         print(f"qa session {sid} failed: {e!r}")  # full detail stays in CloudWatch
-    finally:
+    finally:  # a BaseException (a Lambda timeout, KeyboardInterrupt) runs this too: harness_ended is still False
+        ended = not attempted or harness_ended  # no harness session from this run can still be running
         if lock is not None:
             if lock.is_lost():  # another run may hold it now: rotating would break its login
                 lease_state = "lost"
@@ -721,10 +818,14 @@ def run_one_session(batch_id, i, url):
             elif broker and rotation["before"] == "ok":  # the model saw this password: kill it
                 rotation["after"] = _broker_rotate(sid, rot["after"]["signOut"])
             lock.stop_heartbeat()
-            try:
-                lock.release()
-            except Exception as e:  # noqa: BLE001 — the TTL frees it; record, don't mask the run's status
-                print(f"qa session {sid}: lease release failed: {_err_code(e)}")
+            if ended or lease_cfg["release"] != "normal-end-only":
+                try:
+                    lock.release()
+                except Exception as e:  # noqa: BLE001 — the TTL frees it; record, don't mask the run's status
+                    print(f"qa session {sid}: lease release failed: {_err_code(e)}")
+            elif lease_state != "lost":  # the session may still be acting: let the extended lease lapse
+                note = lease_cfg["heldNote"].format(expiresAt=lock.expires_at())
+                print(f"qa session {sid}: {note}")
     audit = audit_actions(calls)
     guard = audit_guard(hook_events) if invoked else None  # None: the session never reached the harness
     audit["readonly"] = fold_readonly(audit["readonly"], guard, _guard_expected())
@@ -739,13 +840,16 @@ def run_one_session(batch_id, i, url):
             # batch's end, which is exactly the window the Cost tab attributes usage to.
             res = runs_tbl.update_item(
                 Key={"id": batch_id},
-                UpdateExpression="SET sessions = list_append(if_not_exists(sessions, :e), :s), endedAt = :t",
+                UpdateExpression="SET sessions = list_append(if_not_exists(sessions, :e), :s), endedAt = :t"
+                                 + (", #he = :he" if attempted else ""),
+                **({"ExpressionAttributeNames": {"#he": _ended_marker(sid)}} if attempted else {}),
                 ExpressionAttributeValues={":s": [{"i": i, "session": sid, "status": status,
                                                    "startedAt": t0, "endedAt": t1, **audit,
                                                    "lease": lease_state, "rotation": rotation,
+                                                   "harnessEnded": bool(ended),
                                                    **({"guard": guard} if guard is not None else {}),
                                                    **({"note": note} if note else {})}],
-                                           ":e": [], ":t": t1},
+                                           ":e": [], ":t": t1, **({":he": bool(ended)} if attempted else {})},
                 ReturnValues="ALL_NEW")
             # The last session to finish closes the batch; before this, batches stayed "running".
             attrs = res.get("Attributes", {})

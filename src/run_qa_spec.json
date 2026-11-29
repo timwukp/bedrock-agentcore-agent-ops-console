@@ -1,7 +1,7 @@
 {
   "spec": "ops-console-run-qa",
-  "version": 2,
-  "purpose": "How the dashboard's Run QA may start a signed-in session. Read by src/lambda_function.py at import and by tests/test_run_qa_switch.py and tests/test_run_qa_lease.py. Shipped next to lambda_function.py by deploy/deploy.sh and cdk/stack.py.",
+  "version": 3,
+  "purpose": "How the dashboard's Run QA may start a signed-in session. Read by src/lambda_function.py at import and by tests/test_run_qa_switch.py, tests/test_run_qa_lease.py and tests/test_run_qa_deadline.py. Shipped next to lambda_function.py by deploy/deploy.sh and cdk/stack.py.",
   "enable": {
     "env": "QA_RUN_ENABLED",
     "default": true,
@@ -24,7 +24,28 @@
     "runId": "the session id (admin-qa-<batch>-<i>-<hex>)",
     "waitSeconds": 0,
     "busyStatus": "busy: the UI harness lease is held by another run",
-    "lostNote": "the harness lease was lost mid-run; the password is still valid until the next rotation"
+    "lostNote": "the harness lease was lost mid-run; the password is still valid until the next rotation",
+    "extendAtInvoke": true,
+    "harnessTimeoutSeconds": 3600,
+    "extendWhy": "Before the harness call, extend the lease to expiresAt = max(current, invoke start + harnessTimeoutSeconds + harness_lock_spec clockSkewSeconds) and re-read it; invoke only once the re-read shows our runId and that expiry. Renewals keep the later expiry. A killed Lambda, a lost stream or a session still acting then cannot free the lease before the harness itself must have stopped. harnessTimeoutSeconds is the UI harness's own timeoutSeconds (3600 s, the pinned config); it is not read live.",
+    "notExtendedStatus": "error: the harness lease could not be extended before the harness call",
+    "release": "normal-end-only",
+    "normalEnd": {
+      "stopReasons": ["end_turn", "max_tokens", "stop_sequence", "hook_stopped"],
+      "rule": "The last messageStop's stopReason is one of stopReasons, a metadata event follows it, only hookEvent and metadata events follow it, no exception event arrives, and the stream closes without an error. hookEvent may arrive between the messageStop and the metadata."
+    },
+    "releaseWhy": "Release (delete) the lease only when the harness was never invoked, or its stream ended normally (normalEnd). Otherwise the session may still be acting: keep the extended lease until it lapses, still rotate after, and record harnessEnded false with heldNote.",
+    "heldNote": "the harness session may still be running; lease held until {expiresAt}",
+    "harnessEnded": "each session record carries harnessEnded: true when no harness session from this run can still be running (never invoked, or the stream ended normally), false otherwise. The batch item also carries the marker before the record exists.",
+    "harnessEndedMarker": "harnessEnded_{session}",
+    "markerWhy": "Before invoke_harness, the worker sets the batch item's harnessEndedMarker attribute to false; if that write fails it does not invoke. It sets the marker to the final harnessEnded with the session record. A run cut off anywhere after the invoke (a Lambda timeout, KeyboardInterrupt, SystemExit: any BaseException, which skips except Exception and the record write) leaves the marker false and the lease held"
+  },
+  "harnessClient": {
+    "readTimeoutSeconds": 600,
+    "connectTimeoutSeconds": 30,
+    "retries": 0,
+    "tcpKeepalive": true,
+    "why": "The bedrock-agentcore data client for InvokeHarness. botocore's default 60 s read timeout cut a live session that was idle inside a tool call (batch f85f2e78b221). The stream idles during model thinking, tool time and synchronous hooks, so wait longer than any of those, but less than the Lambda timeout (900 s) so finally still runs after an idle that starts early. retries 0: a retried InvokeHarness would start a second session. The CI's qa_agent.py uses read_timeout 900, connect_timeout 30, max_attempts 0."
   },
   "rotation": {
     "env": "QA_ROTATION",
@@ -51,5 +72,5 @@
     "fold": "a guard deny makes the session violated; with the guard expected, the worse of audit_actions' readonly and the guard's; otherwise audit_actions' readonly unchanged",
     "record": "each session that reached the harness call records 'guard': {readonly, toolCalls, guardDecisions, denies}"
   },
-  "order": ["acquire lease", "rotate before", "check lease", "invoke harness", "rotate after (finally)", "release lease (finally)"]
+  "order": ["acquire lease", "rotate before", "check lease", "extend lease", "invoke harness", "rotate after (finally)", "release lease if the harness ended (finally)"]
 }

@@ -63,6 +63,11 @@ class FakeTable:
         return {"Attributes": dict(item)} if kw.get("ReturnValues") == "ALL_NEW" else {}
 
 
+# A harness stream that ended normally (run_qa_spec.json lease.normalEnd): only then is the lease released.
+NORMAL_END = [{"messageStart": {"role": "assistant"}}, {"messageStop": {"stopReason": "end_turn"}},
+              {"metadata": {"usage": {}}}]
+
+
 class FakeData:
     def __init__(self, log, raise_exc=None, on_stream=None):
         self.invocations, self.log, self.raise_exc, self.on_stream = [], log, raise_exc, on_stream
@@ -76,7 +81,7 @@ class FakeData:
         def stream():
             if self.on_stream:
                 self.on_stream()
-            return iter(())
+            yield from NORMAL_END
         return {"stream": stream()}
 
 
@@ -123,7 +128,8 @@ def lease_body(owner="ci:1", run_id="qa-ci-x", expires_in=600, clock=None):
 def happy_path_follows_the_spec_order():
     log, s3, _ = setup()
     s = run()
-    assert kinds(log) == ["lease-put", "rotate:before", "invoke", "rotate:after", "lease-delete"], kinds(log)
+    # the second lease-put is the extension at invoke (lease.extendAtInvoke), confirmed by a re-read
+    assert kinds(log) == ["lease-put", "rotate:before", "lease-put", "invoke", "rotate:after", "lease-delete"], kinds(log)
     assert s3.lease() is None, "lease left behind"
     reqs = lf.broker_lambda.requests
     assert [r["signOut"] for r in reqs] == [ROT["before"]["signOut"], ROT["after"]["signOut"]], reqs
@@ -173,11 +179,12 @@ def broker_refusal_before_means_no_harness_call():
 
 
 @test
-def harness_failure_still_rotates_after_and_releases():
+def harness_failure_still_rotates_after_and_holds_the_lease():
+    # the call may have reached the harness: keep the lease until it lapses (lease.release normal-end-only)
     log, s3, _ = setup(raise_exc=RuntimeError("stream broke"))
     s = run()
-    assert "rotate:after" in kinds(log) and s3.lease() is None, kinds(log)
-    assert s["rotation"]["after"] == "ok" and s["status"].startswith("error"), s
+    assert "rotate:after" in kinds(log) and s3.lease() is not None and "lease-delete" not in kinds(log), kinds(log)
+    assert s["rotation"]["after"] == "ok" and s["status"].startswith("error") and s["harnessEnded"] is False, s
 
 
 @test
