@@ -239,6 +239,28 @@ def other_write_scripts_are_still_flagged_next_to_the_signin_script():
     assert a["readonly"] == "violated" and len(a["violations"]) == 1, a
 
 
+NAV_CLICK = "document.querySelector('nav a[href=\"/settings\"], a[href=\"/settings\"]').click()"
+FETCH_WRAP = "const of = window.fetch; window.fetch = function(...a){ return of.apply(this, a).catch(e => { window.__e = e; throw e; }); };"
+
+
+@test
+def a_js_method_call_next_to_a_nav_click_is_not_a_write():
+    # batch 5fa67ae4dc65 call #08: Function.prototype.apply read as the "apply" control
+    for js in (FETCH_WRAP, "const f = g.call(this, 1);", "const h = k.bind(this);"):
+        a = lf.audit_actions([_ev(js + " " + NAV_CLICK)])
+        assert a["readonly"] == "ok", (js, a)
+
+
+@test
+def a_real_apply_or_delete_click_is_still_a_write():
+    for js in ("document.querySelector('#apply').click()",
+               "document.querySelector('[aria-label=Apply]').click()",
+               "x.call(this); document.querySelector('#delete').click()",
+               FETCH_WRAP + " document.querySelector('button.apply-btn').click()",
+               "apply(cfg); document.querySelector('nav a').click()"):
+        assert lf.audit_actions([_ev(js)])["readonly"] == "violated", js
+
+
 @test
 def the_signin_script_with_params_is_still_audited():
     ev = _ev(SCRIPT)

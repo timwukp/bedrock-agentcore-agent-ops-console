@@ -140,6 +140,8 @@ Documented rather than hidden, so you can judge them for your own environment:
     as `readonly` with action counts. Typed text and scripts are never copied out.
     One evaluate is exempt: the fixed v3 sign-in script, matched exactly (its URL fits the handoff pattern and the
     rest hashes to the spec's `templateSha256`). It submits the form by design; any other script is audited as before.
+    A JavaScript method call such as `of.apply(this, a)` is not read as an "apply" control (guard rule
+    `jsMethodCall`): only the dotted `.apply(`/`.call(`/`.bind(` form is ignored, so a click on `#apply` still counts.
   - The target URL must match `QA_URL_ALLOWLIST` or `TARGET_URL`'s origin. The async worker checks
     it again, because anyone allowed to invoke the Lambda can send that event.
   - One session runs by default.
