@@ -252,6 +252,14 @@ def a_js_method_call_next_to_a_nav_click_is_not_a_write():
 
 
 @test
+def the_audit_uses_the_guard_specs_jsMethodCall_pattern():
+    # One source (VENDORED.json 'guard'): the console audit and qa_tool_guard strip the same method-call form.
+    guard = json.loads((WT / "src/qa_tool_guard_spec.json").read_text())
+    assert lf.JS_METHOD_CALL.pattern == guard["patterns"]["jsMethodCall"] == r"\.(?:apply|call|bind)\s*\(", lf.JS_METHOD_CALL
+    assert lf.JS_METHOD_CALL.flags & re.I == 0, "case-sensitive, as in the guard"
+
+
+@test
 def a_real_apply_or_delete_click_is_still_a_write():
     for js in ("document.querySelector('#apply').click()",
                "document.querySelector('[aria-label=Apply]').click()",

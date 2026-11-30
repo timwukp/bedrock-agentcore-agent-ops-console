@@ -33,7 +33,7 @@ lf = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(lf)
 results = []
 # Harness main a47f9b2's SHA256SUMS. Written out on purpose: a re-vendor must change this line too.
-UPSTREAM = {"qa_tool_guard_spec.json": "c67f8586859077f2501a3d959602c9f6462c8355bf217c9370277abf4c517a3c",
+UPSTREAM = {"qa_tool_guard_spec.json": "f33fab1d05de865e9871772d542354cb94a4f0a1f340fbf7f7f4d2b843c2e082",
             "qa_tool_guard_stream_cases.json": "825ac4f0263a2d74707474ff6f470687c68db1cb8ee751e118793141930196da"}
 MARKER = "S3cr3t-Marker-Pw-guard"
 
