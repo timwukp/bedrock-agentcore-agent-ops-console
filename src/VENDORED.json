@@ -1,6 +1,6 @@
 {
   "source": "timwukp/Claude-code-on-AWS-Bedrock-Token-monitoring-alarm-system ci-agent/",
-  "ref": "0eca8fc36e3fc7f45bc991c0deb7e3f8201d7ccc",
+  "ref": "c42a206c00ad36ab9317fe596552d4b89e5b65d6",
   "files": {
     "harness_lock.py": {
       "upstreamPath": "ci-agent/harness_lock.py",
@@ -12,10 +12,14 @@
     },
     "qa_reset_broker_spec.json": {
       "upstreamPath": "ci-agent/qa_reset_broker_spec.json",
-      "sha256": "79f431dedc37859e36a91ee7269c6dbd3699df2e82d2768a87f0864fa4765ee2"
+      "sha256": "aa1495c060d1442766573aea7bb63b6e02cc87386f3c08b3ca8cc03dfd3ebf66"
+    },
+    "qa_login_handoff_spec.json": {
+      "upstreamPath": "ci-agent/qa_login_handoff_spec.json",
+      "sha256": "62107f5a14b2b32c92a2450bc9d5ba0bf2f99ec9426bbd8f7144e9294eefd4e2"
     }
   },
-  "refNote": "token-monitoring main after PR #134 (feature-53 part 1) merged, 2026-11-28T12:24:16Z",
+  "refNote": "token-monitoring main after PR #142 (B4 v3 login handoff) merged, 2026-11-30T00:40:10Z. harness_lock.py and harness_lock_spec.json are byte-identical to the previous ref 0eca8fc; qa_reset_broker_spec.json is v2 (#140), qa_login_handoff_spec.json is v3 (#142).",
   "guard": {
     "source": "timwukp/Harness-agentic-AI-agent-best-practices-and-use-case agentcore/hooks/qa_tool_guard/",
     "ref": "a47f9b2aadb0 (main after #95: two multi-cycle stream cases); hashes equal that commit's SHA256SUMS",

@@ -17,6 +17,7 @@ Differences from the local app.py, and why:
 Env: AWS_REGION, ACCOUNT_ID (optional), TARGET_REPO, QA_BUCKET, UI_HARNESS, BUGFIX_HARNESS,
      TARGET_URL, ADMIN_TOKEN, RUNS_TABLE, GITHUB_TOKEN (optional, lifts rate limit).
 """
+import hashlib
 import json
 import os
 import re
@@ -32,6 +33,7 @@ from datetime import datetime, timedelta, timezone
 
 import boto3
 from botocore.config import Config as BotoConfig
+from botocore.exceptions import ParamValidationError
 
 # Vendored modules (harness_lock.py and its spec) ship next to this file; see VENDORED.json.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -53,6 +55,14 @@ SECRET_ID = os.environ.get("LOGIN_SECRET_ID", "")  # Secrets Manager secret with
 # the CDK bundling. Read once per container; the env values they name are read per call.
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "run_qa_spec.json"), encoding="utf-8") as _f:
     RUN_QA_SPEC = json.load(_f)
+# The fixed sign-in script the agent runs (vendored from token-monitoring, VENDORED.json). The template is pinned by
+# its sha so a drifted copy can't ship; the URL inside it must match urlPattern before the model ever sees it.
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "qa_login_handoff_spec.json"), encoding="utf-8") as _f:
+    HANDOFF_SPEC = json.load(_f)
+if hashlib.sha256(HANDOFF_SPEC["template"].encode()).hexdigest() != HANDOFF_SPEC["templateSha256"]:
+    raise RuntimeError("qa_login_handoff_spec.json template does not match its templateSha256")
+_HANDOFF_URL_RE = re.compile(HANDOFF_SPEC["urlPattern"])
+_HANDOFF_KEY_RE = re.compile(r"handoff/[0-9a-f]{32}\.json")
 # qa_tool_guard's spec, vendored from the Harness repo (VENDORED.json 'guard'): the hook name and event this file
 # reads decisions for. Shipped next to this file like run_qa_spec.json.
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), RUN_QA_SPEC["guard"]["spec"]), encoding="utf-8") as _f:
@@ -574,6 +584,51 @@ def _broker_rotate(run_id: str, sign_out: bool) -> str:
     return "ok" if reply["ok"] else f"failed: {reply.get('error')}"
 
 
+class _HandoffFailed(Exception):
+    """The broker's login handoff was refused, unreachable or malformed: no harness call (run_qa_spec.json handoff)."""
+
+
+def _broker_call(req: dict) -> dict:
+    """One broker request; the reply dict, or _HandoffFailed. Replies never hold a password (qa_reset_broker_spec)."""
+    fn = os.environ.get(RUN_QA_SPEC["rotation"]["brokerFunctionEnv"]) or RUN_QA_SPEC["rotation"]["brokerFunctionDefault"]
+    try:
+        out = broker_lambda.invoke(FunctionName=fn, InvocationType="RequestResponse", Payload=json.dumps(req))
+        reply = json.loads(out["Payload"].read())
+    except Exception as e:  # noqa: BLE001
+        raise _HandoffFailed(f"broker unreachable ({_err_code(e)})") from None
+    if out.get("FunctionError") or not isinstance(reply, dict) or "ok" not in reply:
+        raise _HandoffFailed("broker gave no reply")
+    return reply
+
+
+def _broker_handoff(run_id: str) -> dict:
+    """{url, key, versionId} for this run's login, checked before the model sees anything; else _HandoffFailed."""
+    rot = RUN_QA_SPEC["rotation"]
+    reply = _broker_call({"action": RUN_QA_SPEC["handoff"]["action"],
+                          "secret": os.environ.get(rot["secretEnv"]) or rot["secretDefault"], "runId": run_id})
+    if not reply["ok"]:
+        raise _HandoffFailed(str(reply.get("error")))
+    url, key = reply.get("url"), reply.get("key")
+    if not isinstance(url, str) or not _HANDOFF_URL_RE.fullmatch(url) or "\\" in url or '"' in url:
+        raise _HandoffFailed("url outside qa_login_handoff_spec urlPattern")
+    if not isinstance(key, str) or not _HANDOFF_KEY_RE.fullmatch(key):
+        raise _HandoffFailed("missing or malformed key")
+    return {"url": url, "key": key, "versionId": str(reply.get("versionId", ""))}
+
+
+def _broker_release_handoff(run_id: str, key: str) -> str:
+    """Delete this run's handoff object now, not at its 1-day expiry. 'ok' or 'failed: <reason>'."""
+    try:
+        reply = _broker_call({"action": RUN_QA_SPEC["handoff"]["releaseAction"], "key": key, "runId": run_id})
+    except _HandoffFailed as e:
+        return f"failed: {e}"
+    return "ok" if reply["ok"] else f"failed: {reply.get('error')}"
+
+
+def _signin_script(url: str) -> str:
+    return HANDOFF_SPEC["template"].replace(HANDOFF_SPEC["placeholder"], url)
+
+
 def _run_qa_enabled() -> bool:
     raw = os.environ.get(RUN_QA_SPEC["enable"]["env"])
     if raw is None:
@@ -777,6 +832,7 @@ def run_one_session(batch_id, i, url):
     lease_cfg, rot = RUN_QA_SPEC["lease"], RUN_QA_SPEC["rotation"]
     lock, lease_state, note = None, "none", ""
     rotation = {"before": "skipped", "after": "skipped"}
+    handoff, handoff_release = None, None
     broker = _rotation_mode() == "broker"
     try:
         if not _run_qa_enabled():  # switched off after the batch started, or the event was sent directly
@@ -796,6 +852,9 @@ def run_one_session(batch_id, i, url):
             rotation["before"] = _broker_rotate(sid, rot["before"]["signOut"])
             if rotation["before"] != "ok":
                 raise RuntimeError(f"rotation before {rotation['before']}")
+        # The login reaches the browser through the broker's presigned handoff, never the model (run_qa_spec handoff),
+        # in manual rotation too: there is no other way to sign in once the harness role can't read the secret.
+        handoff = _broker_handoff(sid)
         if lock.is_lost():  # checkBeforeEachStep
             raise _LeaseLost()
         if lease_cfg["extendAtInvoke"]:  # cover the harness's whole lifetime before it can start
@@ -807,11 +866,16 @@ def run_one_session(batch_id, i, url):
                                  ExpressionAttributeNames={"#he": _ended_marker(sid)},
                                  ExpressionAttributeValues={":he": False})
         attempted = True
-        resp = data.invoke_harness(**_with_qualifier(
-            harnessArn=UI_HARNESS_ARN, runtimeSessionId=sid, actorId="admin-panel",
-            messages=[{"role": "user", "content": [{"text":
-                f"Smoke test {url}: log in (creds from Secrets Manager {SECRET_ID}), visit each "
-                f"page once, report one-line PASS/FAIL per page. Session #{i}.\n\n{SAFETY_RULES}"}]}]))
+        try:
+            resp = data.invoke_harness(**_with_qualifier(
+                harnessArn=UI_HARNESS_ARN, runtimeSessionId=sid, actorId="admin-panel",
+                messages=[{"role": "user", "content": [{"text":
+                    RUN_QA_SPEC["handoff"]["prompt"].format(url=url, i=i, script=_signin_script(handoff["url"]))
+                    + f"\n\n{SAFETY_RULES}"}]}]))
+        except ParamValidationError as e:
+            if type(e) is ParamValidationError:  # run_qa_spec lease.notStarted: refused before sending, by origin
+                attempted = False
+            raise
         invoked = True
         end = _StreamEnd()
         _collect_tool_calls(end.watch(resp["stream"]), calls, hook_events)
@@ -824,11 +888,15 @@ def run_one_session(batch_id, i, url):
         status = "error: the harness lease was lost before the harness call"
     except _LeaseNotExtended:
         status = lease_cfg["notExtendedStatus"]
+    except _HandoffFailed as e:
+        status = RUN_QA_SPEC["handoff"]["failedStatus"].format(reason=_scrub(e)[:120])
     except Exception as e:
         status = "error: " + _scrub(e)[:120]
         print(f"qa session {sid} failed: {e!r}")  # full detail stays in CloudWatch
     finally:  # a BaseException (a Lambda timeout, KeyboardInterrupt) runs this too: harness_ended is still False
         ended = not attempted or harness_ended  # no harness session from this run can still be running
+        if handoff is not None:  # while the lease is still ours; idempotent, and the object expires in a day anyway
+            handoff_release = _broker_release_handoff(sid, handoff["key"])
         if lock is not None:
             if lock.is_lost():  # another run may hold it now: rotating would break its login
                 lease_state = "lost"
@@ -866,6 +934,8 @@ def run_one_session(batch_id, i, url):
                                                    "startedAt": t0, "endedAt": t1, **audit,
                                                    "lease": lease_state, "rotation": rotation,
                                                    "harnessEnded": bool(ended),
+                                                   **({RUN_QA_SPEC["handoff"]["recordField"]: handoff["versionId"],
+                                                       "handoffRelease": handoff_release} if handoff else {}),
                                                    **({"guard": guard} if guard is not None else {}),
                                                    **({"note": note} if note else {})}],
                                            ":e": [], ":t": t1, **({":he": bool(ended)} if attempted else {})},

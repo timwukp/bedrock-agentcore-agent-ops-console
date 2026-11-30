@@ -129,9 +129,11 @@ def happy_path_follows_the_spec_order():
     log, s3, _ = setup()
     s = run()
     # the second lease-put is the extension at invoke (lease.extendAtInvoke), confirmed by a re-read
-    assert kinds(log) == ["lease-put", "rotate:before", "lease-put", "invoke", "rotate:after", "lease-delete"], kinds(log)
+    # run_qa_spec.json order: the login handoff after rotate-before, released before rotate-after (handoff block)
+    assert kinds(log) == ["lease-put", "rotate:before", "handoff", "lease-put", "invoke", "release-handoff",
+                          "rotate:after", "lease-delete"], kinds(log)
     assert s3.lease() is None, "lease left behind"
-    reqs = lf.broker_lambda.requests
+    reqs = [r for r in lf.broker_lambda.requests if r["action"] == "rotate"]
     assert [r["signOut"] for r in reqs] == [ROT["before"]["signOut"], ROT["after"]["signOut"]], reqs
     assert all(r["runId"] == s["session"] and r["secret"] == ROT["secretDefault"] and
                r["function"] == ROT["brokerFunctionDefault"] and r["action"] == "rotate" for r in reqs), reqs
@@ -188,6 +190,28 @@ def harness_failure_still_rotates_after_and_holds_the_lease():
 
 
 @test
+def a_request_botocore_refused_before_sending_releases_the_lease():
+    """ParamValidationError from invoke_harness itself = never sent: nothing can still run, so don't hold ~61 min."""
+    from botocore.exceptions import ParamValidationError
+    log, s3, _ = setup(raise_exc=ParamValidationError(report="runtimeSessionId too short"))
+    s = run()
+    assert "lease-delete" in kinds(log) and s3.lease() is None, kinds(log)
+    assert s["harnessEnded"] is True and s["rotation"]["after"] == "ok" and s["status"].startswith("error"), s
+
+
+@test
+def a_subclass_of_param_validation_error_still_holds_the_lease():
+    from botocore.exceptions import ParamValidationError
+
+    class Lookalike(ParamValidationError):
+        pass
+    log, s3, _ = setup(raise_exc=Lookalike(report="x"))
+    s = run()
+    assert s3.lease() is not None and "lease-delete" not in kinds(log), kinds(log)
+    assert s["harnessEnded"] is False, s
+
+
+@test
 def lease_lost_mid_run_skips_rotate_after_and_says_so():
     holder = {}
 
@@ -216,11 +240,13 @@ def lease_lost_before_the_harness_call_means_no_invoke():
 
 
 @test
-def manual_mode_takes_the_lease_but_never_calls_the_broker():
+def manual_mode_takes_the_lease_but_never_rotates():
+    # manual skips rotation; the login handoff is still required (run_qa_spec.json handoff.requiredInManualRotation)
     os.environ[ROT["env"]] = "manual"
     log, s3, _ = setup()
     s = run()
-    assert lf.broker_lambda.requests == [] and lf.data.invocations and s3.lease() is None, kinds(log)
+    actions = [r["action"] for r in lf.broker_lambda.requests]
+    assert actions == ["handoff", "release-handoff"] and lf.data.invocations and s3.lease() is None, (actions, kinds(log))
     assert s["rotation"] == {"before": "skipped", "after": "skipped"}, s["rotation"]
 
 

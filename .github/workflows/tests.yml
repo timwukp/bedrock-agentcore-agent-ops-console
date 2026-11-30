@@ -25,6 +25,7 @@ jobs:
       - run: python tests/test_hardening.py
       - run: python tests/test_run_qa_switch.py
       - run: python tests/test_run_qa_lease.py
+      - run: python tests/test_run_qa_handoff.py
       - run: python tests/test_run_qa_guard.py
       - run: python tests/test_update_limits.py
       - run: python tests/test_run_qa_deadline.py
