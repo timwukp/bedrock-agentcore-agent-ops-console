@@ -205,6 +205,47 @@ def the_prompt_follows_v3_no_read_no_click_stop_on_false():
     assert "then click Sign in" not in text.lower()
 
 
+def _ev(script):
+    return {"tool": "browser", "input": {"browser_input": {"action": {"type": "evaluate", "script": script}}}}
+
+
+SCRIPT = HO["template"].replace(HO["placeholder"], URL)
+
+
+@test
+def the_audit_exempts_the_exact_signin_script():
+    a = lf.audit_actions([_ev(SCRIPT), _ev("document.title")])
+    assert a["readonly"] == "ok" and a["violations"] == [], a
+
+
+@test
+def the_audit_still_flags_a_changed_or_wrapped_signin_script():
+    changed = SCRIPT.replace("fetch(", "fetch( ", 1)
+    wrapped = SCRIPT + "\n;document.querySelector('button.delete').click();"
+    for bad in (changed, wrapped):
+        a = lf.audit_actions([_ev(bad)])
+        assert a["readonly"] == "violated", (len(bad), a)
+
+
+@test
+def the_audit_still_flags_the_template_with_a_url_outside_the_pattern():
+    other = HO["template"].replace(HO["placeholder"], "https://evil.example.com/handoff/0123456789abcdef0123456789abcdef.json?X-Amz-Expires=300")
+    assert lf.audit_actions([_ev(other)])["readonly"] == "violated"
+
+
+@test
+def other_write_scripts_are_still_flagged_next_to_the_signin_script():
+    a = lf.audit_actions([_ev(SCRIPT), _ev("document.querySelector('#delete').click()")])
+    assert a["readonly"] == "violated" and len(a["violations"]) == 1, a
+
+
+@test
+def the_signin_script_with_params_is_still_audited():
+    ev = _ev(SCRIPT)
+    ev["input"]["browser_input"]["action"]["params"] = {"x": "fetch('/api/settings', {method: 'POST'})"}
+    assert lf.audit_actions([ev])["readonly"] == "violated"
+
+
 @test
 def the_record_keeps_the_version_but_never_the_url_or_key():
     setup()

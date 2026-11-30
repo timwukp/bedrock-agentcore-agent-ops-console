@@ -138,6 +138,8 @@ Documented rather than hidden, so you can judge them for your own environment:
   - The prompt carries the CI loop's `SAFETY_RULES`.
   - Each session's browser actions are audited from the harness stream and recorded on the batch
     as `readonly` with action counts. Typed text and scripts are never copied out.
+    One evaluate is exempt: the fixed v3 sign-in script, matched exactly (its URL fits the handoff pattern and the
+    rest hashes to the spec's `templateSha256`). It submits the form by design; any other script is audited as before.
   - The target URL must match `QA_URL_ALLOWLIST` or `TARGET_URL`'s origin. The async worker checks
     it again, because anyone allowed to invoke the Lambda can send that event.
   - One session runs by default.

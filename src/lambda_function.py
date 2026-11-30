@@ -708,6 +708,21 @@ def _browser_action(call):
     return None, None
 
 
+_FETCH_URL = re.compile(r'fetch\("(https://[^"\\\s]+)"')
+
+
+def _is_handoff_script(script) -> bool:
+    """The exact v3 sign-in script (qa_login_handoff_spec.json 'match'): its one fetch URL matches urlPattern and the
+    script with that URL put back to the placeholder hashes to templateSha256. Anything else is audited normally."""
+    if not isinstance(script, str):
+        return False
+    urls = _FETCH_URL.findall(script)
+    if len(urls) != 1 or not _HANDOFF_URL_RE.fullmatch(urls[0]):
+        return False
+    restored = script.replace(urls[0], HANDOFF_SPEC["placeholder"])
+    return hashlib.sha256(restored.encode()).hexdigest() == HANDOFF_SPEC["templateSha256"]
+
+
 def audit_actions(calls):
     """Check a session's tool calls against SAFETY_RULES. Typed text, scripts and code are
     inspected but never copied out: they can hold the password."""
@@ -727,6 +742,8 @@ def audit_actions(calls):
         script = str(act.get("script") or "") + json.dumps(act.get("params") or "", default=str)
         if kind == "click" and WRITE_CONTROL.search(target) and not SIGN_IN.search(target):
             violations.append(f"click on a write-type control: {target}")
+        elif kind == "evaluate" and not act.get("params") and _is_handoff_script(act.get("script")):
+            continue  # run_qa_spec.json handoff.auditExempt: the fixed sign-in script submits the form by design
         elif kind in ("evaluate", "execute_cdp") and (
                 NON_GET.search(script)
                 or (CLICK_IN_SCRIPT.search(script) and WRITE_CONTROL.search(SIGN_IN.sub(" ", script)))):
