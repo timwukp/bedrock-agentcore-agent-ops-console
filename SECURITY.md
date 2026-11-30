@@ -149,9 +149,19 @@ Documented rather than hidden, so you can judge them for your own environment:
   - **One signed-in run at a time, shared with CI.** Each session takes the UI harness lease
     (`locks/ui-harness.json`, `harness_lock_spec.json`) without waiting, and records `busy` if another run holds it.
   - **Per-run passwords.** With `QA_ROTATION=broker` (the default), the reset broker rotates the login before the
-    harness call; if that fails, no call is made. It rotates again in `finally`, so the password the model typed no
-    longer works when the session ends. If the lease was lost mid-run, the second rotation is skipped (it would
+    harness call; if that fails, no call is made. It rotates again in `finally`, so the password served for the
+    session no longer works when it ends. If the lease was lost mid-run, the second rotation is skipped (it would
     break the new holder's login), and the session records that the password stays valid until the next rotation.
+  - **The login handoff (B4 v3).** The model never sees the password. The broker stores it in a one-use S3 object and
+    returns a presigned GET URL (at most 300 s). The model runs the fixed sign-in script from
+    `qa_login_handoff_spec.json`: the script fetches the URL, fills the form, submits it and clears the field. The
+    handoff object is released after the session, and the record keeps only its version id, never the URL or key.
+
+    B4 live check PASS: sink_check 0 hits. This is console batch e1fb41384ea1 on main 84ee54f, read on 2026-11-30 at
+    03:00:18Z, 15 min after the session ended. No password was found in any sink: CloudWatch logs (n=582), Insights
+    (n=0), Memory events (n=102) or Memory records (n=63). The checker searched both for the exact value the handoff
+    served and for password-shaped strings. The positive control proves the scan read this session's logs, not that
+    a page read's output was scanned (the batch made none).
 
   - **The tool guard's decisions.** When the harness runs the `qa_tool_guard` `before_tool_call` hook, a denied
     call is skipped before it runs, and the session records the guard's decisions (`guard`, rule ids and counts
