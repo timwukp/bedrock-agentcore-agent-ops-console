@@ -277,7 +277,7 @@ def lease_is_extended_and_confirmed_before_the_invoke():
     assert expiry(seen) >= hold_target(clock.t), (seen.get("expiresAt"), hold_target(clock.t))
     k = kinds(log)
     i = k.index("invoke")
-    assert k[:i] == ["lease-put", "rotate:before", "lease-put", "lease-get"], k
+    assert k[:i] == ["lease-put", "rotate:before", "handoff", "lease-put", "lease-get"], k
 
 
 @test

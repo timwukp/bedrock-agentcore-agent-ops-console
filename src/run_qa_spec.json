@@ -5,7 +5,12 @@
   "enable": {
     "env": "QA_RUN_ENABLED",
     "default": true,
-    "falseValues": ["0", "false", "no", "off"],
+    "falseValues": [
+      "0",
+      "false",
+      "no",
+      "off"
+    ],
     "why": "Kill switch: the owner can turn Run QA off without a code change."
   },
   "disabled": {
@@ -37,8 +42,14 @@
     "extendWhy": "Before the harness call, extend the lease to expiresAt = max(current, invoke start + harnessTimeoutSeconds + harness_lock_spec clockSkewSeconds) and re-read it; invoke only once the re-read shows our runId and that expiry. Renewals keep the later expiry. A killed Lambda, a lost stream or a session still acting then cannot free the lease before the harness itself must have stopped. harnessTimeoutSeconds is the UI harness's own timeoutSeconds (3600 s, the pinned config); it is not read live.",
     "notExtendedStatus": "error: the harness lease could not be extended before the harness call",
     "release": "normal-end-only",
+    "notStarted": "Exactly botocore.exceptions.ParamValidationError, raised by the invoke_harness call itself, means botocore refused the request before sending it: no harness session can exist, so the lease is released at once. A subclass, an error from anything else (the hold write, building the request) and every other exception still mean 'may have started' and keep the lease.",
     "normalEnd": {
-      "stopReasons": ["end_turn", "max_tokens", "stop_sequence", "hook_stopped"],
+      "stopReasons": [
+        "end_turn",
+        "max_tokens",
+        "stop_sequence",
+        "hook_stopped"
+      ],
       "rule": "The last messageStop's stopReason is one of stopReasons, a metadata event follows it, only hookEvent and metadata events follow it, no exception event arrives, and the stream closes without an error. hookEvent may arrive between the messageStop and the metadata."
     },
     "releaseWhy": "Release (delete) the lease only when the harness was never invoked, or its stream ended normally (normalEnd). Otherwise the session may still be acting: keep the extended lease until it lapses, still rotate after, and record harnessEnded false with heldNote.",
@@ -57,13 +68,20 @@
   "rotation": {
     "env": "QA_ROTATION",
     "default": "broker",
-    "values": ["broker", "manual"],
+    "values": [
+      "broker",
+      "manual"
+    ],
     "brokerFunctionEnv": "QA_BROKER_FUNCTION",
     "brokerFunctionDefault": "qa-login-reset",
     "secretEnv": "QA_BROKER_SECRET",
     "secretDefault": "viewer",
-    "before": {"signOut": false},
-    "after": {"signOut": true},
+    "before": {
+      "signOut": false
+    },
+    "after": {
+      "signOut": true
+    },
     "why": "broker: rotate the login before the harness call and again in finally, so the password the model typed is dead when the run ends (qa_reset_broker_spec.json is the request format). manual: take the lease but do not rotate; the owner rotates."
   },
   "guard": {
@@ -73,11 +91,37 @@
     "expected": {
       "env": "QA_GUARD_EXPECTED",
       "default": false,
-      "trueValues": ["1", "true"],
+      "trueValues": [
+        "1",
+        "true"
+      ],
       "why": "Off until the hook is live: then a session the guard did not cover is not ok. A guard deny counts in both modes."
     },
     "fold": "a guard deny makes the session violated; with the guard expected, the worse of audit_actions' readonly and the guard's; otherwise audit_actions' readonly unchanged",
     "record": "each session that reached the harness call records 'guard': {readonly, toolCalls, guardDecisions, denies}"
   },
-  "order": ["acquire lease", "rotate before", "check lease", "extend lease", "invoke harness", "rotate after (finally)", "release lease if the harness ended (finally)"]
+  "order": [
+    "acquire lease",
+    "rotate before",
+    "login handoff",
+    "check lease",
+    "extend lease",
+    "invoke harness",
+    "release handoff (finally)",
+    "rotate after (finally)",
+    "release lease if the harness ended (finally)"
+  ],
+  "handoff": {
+    "why": "B4 option B (owner: \"选 B\"): the agent never sees the password. The broker reads the rotate-before value and returns a presigned GET (qa_reset_broker_spec.json handoff); the agent runs the fixed sign-in script (qa_login_handoff_spec.json) that fetches it inside the page and fills the form. The console needs no secret or bucket permission: only lambda:InvokeFunction on the broker, as for rotate.",
+    "action": "handoff",
+    "releaseAction": "release-handoff",
+    "spec": "qa_login_handoff_spec.json",
+    "requiredInManualRotation": true,
+    "manualWhy": "QA_ROTATION=manual skips rotation but still needs the handoff: once B4 removes the harness role's secret read, there is no other way to sign in. If the broker is down, Run QA refuses; QA_RUN_ENABLED remains the kill switch.",
+    "failedStatus": "error: login handoff {reason}",
+    "recordField": "handoffVersion",
+    "neverRecord": "the url (a short-lived credential) and the key: the session record is served on the public /api/overview",
+    "prompt": "Smoke test {url}. Sign-in: the caller signs you in, you never see the password. Do not read any secret store and do not type an email or a password. Navigate to the target and wait for the sign-in form. Do not read the sign-in page (no get_html, get_text or other read of it) and do not click Sign in: run the browser evaluate action ONCE with exactly this script, unchanged. It fills the form, submits it and clears the password field itself:\n{script}\nIt returns {{\"filled\": true, \"submitted\": true, \"cleared\": true, ...}} when it has signed you in. Then wait for the app shell. If \"filled\", \"submitted\" or \"cleared\" is false, report the returned object as it is and STOP. If the app shows a sign-in error instead, quote it and STOP. Do not run the script again. Then visit each page once and report one-line PASS/FAIL per page. Session #{i}.",
+    "v3": "The script submits and clears the password before returning (run 46280511072: a get_html after a v2 fill echoed the password); the agent must not read the sign-in page or click Sign in."
+  }
 }

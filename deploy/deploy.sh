@@ -118,6 +118,7 @@ cp "$(dirname "$0")/../src/run_qa_spec.json" "$BUILD/"
 cp "$(dirname "$0")/../src/harness_lock.py" "$BUILD/"
 cp "$(dirname "$0")/../src/harness_lock_spec.json" "$BUILD/"
 cp "$(dirname "$0")/../src/qa_reset_broker_spec.json" "$BUILD/"  # read by lambda_function.py at import (VENDORED.json pins the vendored ones)
+cp "$(dirname "$0")/../src/qa_login_handoff_spec.json" "$BUILD/"  # read at import: the fixed sign-in script (VENDORED.json pins it)
 cp "$(dirname "$0")/../src/qa_tool_guard_spec.json" "$BUILD/"  # read at import: the tool guard's hook name and event (VENDORED.json "guard")
 cp "$(dirname "$0")/../src/eval_actions_spec.json" "$BUILD/"  # read at import: Evaluations and Optimizations actions
 (cd "$BUILD" && zip -rq /tmp/admin-dashboard.zip .)
