@@ -471,6 +471,9 @@ SIGN_IN = re.compile(r"sign[\s_-]?in|log[\s_-]?in|type\s*=\s*[\"']?submit", re.I
 NON_GET = re.compile(r"""(?:method["']?\s*[:=]\s*["'`]?|\.open\s*\(\s*["'`]|\s-X\s*|--request[\s=]+|requests\.)"""
                      r"(?:post|put|patch|delete)\b|\.(?:submit|requestSubmit)\s*\(|sendBeacon", re.I)
 CLICK_IN_SCRIPT = re.compile(r"\.click\s*\(|dispatchEvent\s*\(", re.I)
+# Guard rule jsMethodCall: a method call such as of.apply(this, a) is not an "apply" control. Only the dotted call
+# form is stripped, so #apply, [aria-label=Apply] and a bare apply( still count.
+JS_METHOD_CALL = re.compile(r"\.(?:apply|call|bind)\s*\(")
 _READONLY_ORDER = ("violated", "unobserved", "ok")
 
 
@@ -746,7 +749,7 @@ def audit_actions(calls):
             continue  # run_qa_spec.json handoff.auditExempt: the fixed sign-in script submits the form by design
         elif kind in ("evaluate", "execute_cdp") and (
                 NON_GET.search(script)
-                or (CLICK_IN_SCRIPT.search(script) and WRITE_CONTROL.search(SIGN_IN.sub(" ", script)))):
+                or (CLICK_IN_SCRIPT.search(script) and WRITE_CONTROL.search(JS_METHOD_CALL.sub(" ", SIGN_IN.sub(" ", script))))):
             violations.append(f"{kind}: script that clicks a write-type control or sends a non-GET request")
     return {"readonly": "violated" if violations else ("ok" if browser_seen else "unobserved"),
             "violations": [_scrub(v) for v in violations[:5]], "actions": dict(counts)}
