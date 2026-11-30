@@ -1,6 +1,6 @@
 {
   "source": "timwukp/Claude-code-on-AWS-Bedrock-Token-monitoring-alarm-system ci-agent/",
-  "ref": "c42a206c00ad36ab9317fe596552d4b89e5b65d6",
+  "ref": "9003a83aee41a40373e2357f1651e8efa5e00ce0",
   "files": {
     "harness_lock.py": {
       "upstreamPath": "ci-agent/harness_lock.py",
@@ -8,26 +8,26 @@
     },
     "harness_lock_spec.json": {
       "upstreamPath": "ci-agent/harness_lock_spec.json",
-      "sha256": "853505934a76348779deed3ac0152dbc8ab7858645a3c3ffa81d58ae7e4ff007"
+      "sha256": "57f9540b0f0b4a9743def1a6226593d06fa191d20b7f5cabd1331f79aa8b3660"
     },
     "qa_reset_broker_spec.json": {
       "upstreamPath": "ci-agent/qa_reset_broker_spec.json",
-      "sha256": "aa1495c060d1442766573aea7bb63b6e02cc87386f3c08b3ca8cc03dfd3ebf66"
+      "sha256": "4242580fb229d3f3d189f577ceaf3b0a9f113afe45c864e6bf51e1b0f1d54c00"
     },
     "qa_login_handoff_spec.json": {
       "upstreamPath": "ci-agent/qa_login_handoff_spec.json",
       "sha256": "62107f5a14b2b32c92a2450bc9d5ba0bf2f99ec9426bbd8f7144e9294eefd4e2"
     }
   },
-  "refNote": "token-monitoring main after PR #142 (B4 v3 login handoff) merged, 2026-11-30T00:40:10Z. harness_lock.py and harness_lock_spec.json are byte-identical to the previous ref 0eca8fc; qa_reset_broker_spec.json is v2 (#140), qa_login_handoff_spec.json is v3 (#142).",
+  "refNote": "token-monitoring main after PR #150 (QA_ROTATION=manual wording; the broker spec v3 of #148 with the killSwitch text). qa_reset_broker_spec.json is v3, harness_lock_spec.json adds 'backstop:<event id>' to fieldRules.owner, qa_login_handoff_spec.json is unchanged (v3, #142).",
   "guard": {
     "source": "timwukp/Harness-agentic-AI-agent-best-practices-and-use-case agentcore/hooks/qa_tool_guard/",
-    "ref": "a47f9b2aadb0 (main after #95: two multi-cycle stream cases); hashes equal that commit's SHA256SUMS",
+    "ref": "edb277ed24e1 (Harness PR #109: jsMethodCall, on main 710ccb9 after #107: the B4 login handoff rules)",
     "files": {
       "qa_tool_guard_spec.json": {
         "upstreamPath": "agentcore/hooks/qa_tool_guard/qa_tool_guard_spec.json",
-        "sha256": "c67f8586859077f2501a3d959602c9f6462c8355bf217c9370277abf4c517a3c",
-        "role": "runtime: read by lambda_function.py at import (the guard's hook name and event)"
+        "sha256": "f33fab1d05de865e9871772d542354cb94a4f0a1f340fbf7f7f4d2b843c2e082",
+        "role": "runtime: read by lambda_function.py at import (the guard's hook name and event, and patterns.jsMethodCall for the audit)"
       },
       "qa_tool_guard_stream_cases.json": {
         "upstreamPath": "agentcore/hooks/qa_tool_guard/qa_tool_guard_stream_cases.json",

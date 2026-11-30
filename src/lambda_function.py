@@ -473,7 +473,7 @@ NON_GET = re.compile(r"""(?:method["']?\s*[:=]\s*["'`]?|\.open\s*\(\s*["'`]|\s-X
 CLICK_IN_SCRIPT = re.compile(r"\.click\s*\(|dispatchEvent\s*\(", re.I)
 # Guard rule jsMethodCall: a method call such as of.apply(this, a) is not an "apply" control. Only the dotted call
 # form is stripped, so #apply, [aria-label=Apply] and a bare apply( still count.
-JS_METHOD_CALL = re.compile(r"\.(?:apply|call|bind)\s*\(")
+JS_METHOD_CALL = re.compile(QA_TOOL_GUARD_SPEC["patterns"]["jsMethodCall"])  # one source: the vendored guard spec
 _READONLY_ORDER = ("violated", "unobserved", "ok")
 
 
